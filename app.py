@@ -167,27 +167,55 @@ async def yhm_read_text_file(path: str, token: str) -> str | None:
 
 
 async def yhm_write_text_file(path: str, contents: str, token: str) -> bool:
+    """Write a text file using all supported YHM request encodings.
+
+    Some YHM API deployments accept form-encoded requests while others are
+    used with JSON POST bodies. Try JSON first, then form data, then GET.
+    Never treat an HTTP 200 response as success unless responseStatus is OK.
+    """
     url = f"{YHM_API_BASE}/UploadTextFile"
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        for attempt, method in enumerate(["POST", "GET"], start=1):
+    params = {"token": token, "what": path, "contents": contents}
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        attempts = (
+            ("POST-JSON", lambda: client.post(url, json=params)),
+            ("POST-FORM", lambda: client.post(url, data=params)),
+            ("GET", lambda: client.get(url, params=params)),
+        )
+        for attempt, (method, send) in enumerate(attempts, start=1):
             try:
-                params = {"token": token, "what": path, "contents": contents}
-                if method == "POST":
-                    resp = await client.post(url, data=params)
-                else:
-                    resp = await client.get(url, params=params)
+                resp = await send()
                 if resp.status_code != 200:
-                    logger.warning("UploadTextFile try %d/%s: HTTP %d for %s",
-                                   attempt, method, resp.status_code, path)
+                    logger.warning(
+                        "UploadTextFile attempt %d/%s: HTTP %d for %s",
+                        attempt, method, resp.status_code, path,
+                    )
                     continue
-                payload = resp.json()
-                if payload.get("responseStatus") == "OK":
+                try:
+                    payload = resp.json()
+                except ValueError:
+                    logger.error(
+                        "UploadTextFile %s returned non-JSON for %s: %s",
+                        method, path, resp.text[:300],
+                    )
+                    continue
+                if isinstance(payload, dict) and payload.get("responseStatus") == "OK":
                     return True
-                logger.error("UploadTextFile (%s) failed for %s: %s",
-                             method, path, payload.get("message", ""))
+                if isinstance(payload, dict):
+                    logger.error(
+                        "UploadTextFile %s failed for %s: status=%s code=%s message=%s",
+                        method, path, payload.get("responseStatus"),
+                        payload.get("messageCode"), payload.get("message", ""),
+                    )
+                else:
+                    logger.error(
+                        "UploadTextFile %s returned unexpected payload for %s: %r",
+                        method, path, payload,
+                    )
             except Exception as exc:
-                logger.error("UploadTextFile (%s) try %d error for %s: %s",
-                             method, attempt, path, exc)
+                logger.error(
+                    "UploadTextFile %s attempt %d failed for %s: %s",
+                    method, attempt, path, exc,
+                )
     return False
 
 
@@ -509,7 +537,7 @@ async def yemot_ivr(request: Request):
     if current_state == 1:
         saved = await save_caller_state(ext, safe_phone, api_call_id, 2, token)
         if not saved:
-            return PlainTextResponse("id_list_message=t-שגיאה פנימית במערכת")
+            return PlainTextResponse("id_list_message=t-שגיאה בשמירת מצב השיחה, בדקו את טוקן ימות המשיח ואת הרשאות השלוחה")
         return say_and_go(ext, GREETING, record_path)
 
     # ═══ State 2: a recording landed -> STT -> logout? / start chat ═══════
