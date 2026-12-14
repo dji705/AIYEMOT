@@ -95,6 +95,17 @@ else:
 # webhook call (never stored server-side). YHM_API_TOKEN can pin it for
 # local testing only.
 DEFAULT_TOKEN = os.environ.get("YHM_API_TOKEN", "").strip()
+TOKEN_PLACEHOLDERS = {"YOUR_YEMOT_TOKEN", "YOUR_TOKEN", "REPLACE_ME", "CHANGEME"}
+
+
+def resolve_yhm_token(request_token: str | None) -> str:
+    """Prefer the per-call token, but never let the README placeholder mask
+    a valid server-side YHM_API_TOKEN configured in the hosting environment."""
+    candidate = (request_token or "").strip()
+    if not candidate or candidate.upper() in TOKEN_PLACEHOLDERS:
+        candidate = DEFAULT_TOKEN
+    return candidate.strip()
+
 
 # Spoken logout words (EXACT match, case-insensitive) that reset the ChatGPT
 # conversation without hanging up.
@@ -501,7 +512,7 @@ async def yemot_ivr(request: Request):
     api_call_id = params.get("ApiCallId", "").strip()
     api_extension = params.get("ApiExtension", "").strip()
 
-    token = (params.get("token") or DEFAULT_TOKEN).strip()
+    token = resolve_yhm_token(params.get("token"))
     if not token:
         logger.error("no YHM token (ext.ini api_add or YHM_API_TOKEN env)")
         return PlainTextResponse("id_list_message=t-שגיאה בטוקן")
