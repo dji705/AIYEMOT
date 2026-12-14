@@ -340,6 +340,13 @@ def test_state_save_failure_has_actionable_ivr_message(monkeypatch):
     assert "שגיאה בשמירת מצב השיחה" in body_of(resp)
 
 
+def test_example_token_placeholder_uses_environment_token(monkeypatch):
+    monkeypatch.setattr(app_mod, "DEFAULT_TOKEN", "ENV_VALID_TOKEN")
+    assert app_mod.resolve_yhm_token("YOUR_YEMOT_TOKEN") == "ENV_VALID_TOKEN"
+    assert app_mod.resolve_yhm_token("") == "ENV_VALID_TOKEN"
+    assert app_mod.resolve_yhm_token("CALLER_TOKEN") == "CALLER_TOKEN"
+
+
 # ═══ Zero-install fallback runner ═══════════════════════════════════════════
 
 if __name__ == "__main__":
