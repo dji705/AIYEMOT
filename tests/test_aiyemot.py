@@ -295,6 +295,58 @@ def test_job_chain_picks_up_queued_question():
     assert QUESTION_FILE not in yhm.files  # consumed
 
 
+def test_yhm_text_write_retries_json_then_form(monkeypatch):
+    """YHM deployments may accept JSON even when form-encoded POST is rejected."""
+    calls = []
+
+    class Response:
+        status_code = 200
+        text = '{"responseStatus":"OK"}'
+
+        def __init__(self, status):
+            self.status = status
+
+        def json(self):
+            return {"responseStatus": self.status, "message": "simulated"}
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            calls.append(("POST", kwargs))
+            return Response("ERROR" if "json" in kwargs else "OK")
+
+        async def get(self, url, **kwargs):
+            calls.append(("GET", kwargs))
+            return Response("ERROR")
+
+    monkeypatch.setattr(app_mod.httpx, "AsyncClient", lambda **kwargs: Client())
+    assert run(app_mod.yhm_write_text_file("ivr2:/100/state.tts", "CALL1\\n2", "TOK"))
+    assert len(calls) == 2
+    assert "json" in calls[0][1]
+    assert "data" in calls[1][1]
+
+
+def test_state_save_failure_has_actionable_ivr_message(monkeypatch):
+    async def fail_state(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(app_mod, "save_caller_state", fail_state)
+    resp = call(base_params())
+    assert "שגיאה בשמירת מצב השיחה" in body_of(resp)
+
+
+def test_example_token_placeholder_uses_environment_token(monkeypatch):
+    monkeypatch.setattr(app_mod, "DEFAULT_TOKEN", "ENV_VALID_TOKEN")
+    assert app_mod.resolve_yhm_token("YOUR_YEMOT_TOKEN") == "ENV_VALID_TOKEN"
+    assert app_mod.resolve_yhm_token("") == "ENV_VALID_TOKEN"
+    assert app_mod.resolve_yhm_token("CALLER_TOKEN") == "CALLER_TOKEN"
+
+
 # ═══ Zero-install fallback runner ═══════════════════════════════════════════
 
 if __name__ == "__main__":
